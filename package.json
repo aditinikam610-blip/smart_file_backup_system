@@ -1,0 +1,13 @@
+{
+  "name": "smart-file-backup-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Integrated Smart File Backup System (Team A scheduler, Team B dedup/integrity, Team C metadata/DB, Team D BFF + UI)",
+  "scripts": {
+    "setup": "node scripts/setup.js",
+    "start": "node scripts/start-all.js",
+    "check": "node scripts/e2e-check.js",
+    "stop": "node scripts/stop.js"
+  },
+  "engines": { "node": ">=18" }
+}
