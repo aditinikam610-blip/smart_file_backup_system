@@ -191,7 +191,7 @@ async function main() {
     if (!c.run("mvn", ["-B", "-q", "-DskipTests", "package"], { cwd: c.DIRS.a, env })) problems.push("Maven build of Team A failed (see messages above).");
     else say(`  built ${path.basename(c.teamAJar() || "jar missing")}`);
   } else say("  skipped (Java 21 / Maven missing)");
- 
+
   // ---------------------------------------------------------------- summary
   console.log("\n==================================================");
   if (problems.length) {
