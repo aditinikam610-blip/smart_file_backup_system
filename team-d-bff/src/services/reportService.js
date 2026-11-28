@@ -41,14 +41,20 @@ function normalizeVerificationResult(result) {
     result.verified_chunks !== undefined
       ? {
           verified_chunk_count:
-            result.verified_chunk_count ?? result.verified_chunks,
+            result.verified_chunk_count ??
+            (Array.isArray(result.verified_chunks)
+              ? result.verified_chunks.length
+              : result.verified_chunks),
         }
       : {}),
     ...(result.corrupted_chunk_count !== undefined ||
     result.corrupted_chunks !== undefined
       ? {
           corrupted_chunk_count:
-            result.corrupted_chunk_count ?? result.corrupted_chunks,
+            result.corrupted_chunk_count ??
+            (Array.isArray(result.corrupted_chunks)
+              ? result.corrupted_chunks.length
+              : result.corrupted_chunks),
         }
       : {}),
   };
@@ -165,6 +171,7 @@ async function getBackupReport(user, options = {}) {
             (job) => String(job.state).toUpperCase() === "RUNNING"
           ).length,
     scheduler_metrics: metrics ?? { available: false },
+    backups: backups === null ? [] : backups,
     recent_backups: backups === null ? [] : backups.slice(-10).reverse(),
   };
 }
@@ -225,6 +232,17 @@ async function getIntegrityReport(user, options = {}) {
 
   return {
     available: true,
+    backup_manifest_results: completedBackups.map((backup) => ({
+      backup_id: backup.backup_id,
+      file_id: backup.file_id,
+      file_name: backup.file_name,
+      version_id: backup.version_id,
+      state: backup.state ?? backup.status,
+      manifest_status: backup.team_b_manifest_status ?? "NOT_REQUESTED",
+      dedup_result_id: backup.team_b_dedup_result_id,
+      merkle_root: backup.team_b_merkle_root,
+      created_at: backup.created_at ?? backup.committed_at,
+    })),
     deduplication_results: checks
       .filter((check) => check.dedup && check.dedup.available !== false)
       .map((check) => ({ backup_id: check.backup_id, ...check.dedup })),
@@ -234,6 +252,13 @@ async function getIntegrityReport(user, options = {}) {
           check.verification && check.verification.available !== false
       )
       .map((check) => ({ backup_id: check.backup_id, ...check.verification })),
+    pending_backups: backupItems
+      .filter((backup) => !completedBackups.includes(backup))
+      .map((backup) => ({
+        backup_id: backup.backup_id,
+        state: backup.state ?? backup.status,
+        manifest_status: backup.team_b_manifest_status ?? "NOT_REQUESTED",
+      })),
   };
 }
 

@@ -44,6 +44,11 @@ export function Reports() {
     }
   }, []);
 
+  const dedupResults = integrityData?.deduplication_results || [];
+  const dedupTotalChunks = dedupResults.reduce((sum, row) => sum + (Number(row.total_chunks) || (Number(row.unique_chunks) || 0) + (Number(row.duplicate_chunks) || 0)), 0);
+  const dedupDuplicateChunks = dedupResults.reduce((sum, row) => sum + (Number(row.duplicate_chunks) || 0), 0);
+  const dedupSavingsPct = dedupTotalChunks ? (dedupDuplicateChunks / dedupTotalChunks) * 100 : null;
+
   useLiveStream(handleLiveEvent);
 
   useEffect(() => {
@@ -130,7 +135,7 @@ export function Reports() {
                 <Card>
                   <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Deduplication Savings</div>
                   <div style={{ fontSize: 24, fontWeight: 700, marginTop: 4, color: "var(--success)" }}>
-                    {storageData?.dedup_savings_pct ? `${storageData.dedup_savings_pct}%` : "34%"}
+                    {dedupSavingsPct !== null ? `${dedupSavingsPct.toFixed(1)}%` : "N/A"}
                   </div>
                   <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
                     Overall deduplication ratio
@@ -194,6 +199,26 @@ export function Reports() {
           {/* TAB 3: INTEGRITY REPORT */}
           {activeTab === "integrity" && (
             <div>
+              <Card title="Per Backup Deduplication" icon={Database}>
+                {integrityData?.deduplication_results?.length ? (
+                  <div className="table-container">
+                    <table className="data-table">
+                      <thead><tr><th>Backup ID</th><th>Total Chunks</th><th>Unique Chunks</th><th>Duplicate Chunks</th><th>Saved</th></tr></thead>
+                      <tbody>{integrityData.deduplication_results.map((res, i) => (
+                        <tr key={`${res.backup_id}-${i}`}>
+                          <td style={{ fontFamily: "monospace" }}>{res.backup_id}</td>
+                          <td>{res.total_chunks ?? ((Number(res.unique_chunks) || 0) + (Number(res.duplicate_chunks) || 0))}</td>
+                          <td>{res.unique_chunks ?? "N/A"}</td>
+                          <td>{res.duplicate_chunks ?? "N/A"}</td>
+                          <td>{typeof res.savings_ratio === "number" ? `${(res.savings_ratio * 100).toFixed(1)}%` : "N/A"}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <StateMessage message={integrityData?.available === false ? integrityData.reason : "No per backup deduplication results are available yet."} />
+                )}
+              </Card>
               <Card title="Chunk Verification & Merkle Verification" icon={ShieldCheck}>
                 {integrityData?.verification_results && integrityData.verification_results.length > 0 ? (
                   <div className="table-container">
@@ -211,9 +236,9 @@ export function Reports() {
                         {integrityData.verification_results.map((res, i) => (
                           <tr key={i}>
                             <td style={{ fontFamily: "monospace" }}>{res.backup_id}</td>
-                            <td style={{ fontFamily: "monospace", fontSize: 12 }}>{res.merkle_root}</td>
-                            <td>{res.verified_chunks}</td>
-                            <td>{res.corrupted_chunks}</td>
+                            <td style={{ fontFamily: "monospace", fontSize: 12 }}>{res.actual_merkle_root ?? res.merkle_root ?? "N/A"}</td>
+                            <td>{res.verified_chunk_count ?? res.verified_chunks?.length ?? "N/A"}</td>
+                            <td>{res.corrupted_chunk_count ?? res.corrupted_chunks?.length ?? "N/A"}</td>
                             <td>
                               <Badge variant={res.status === "VERIFIED" ? "success" : "danger"}>
                                 {res.status}
@@ -225,7 +250,7 @@ export function Reports() {
                     </table>
                   </div>
                 ) : (
-                  <StateMessage title="Integrity Check Complete" message="All chunks verified against Merkle roots with 0 corrupted chunks." />
+                  <StateMessage title="No verification results" message={integrityData?.available === false ? integrityData.reason : "No integrity verification results are available yet."} />
                 )}
               </Card>
             </div>

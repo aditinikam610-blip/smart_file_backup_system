@@ -125,7 +125,7 @@ function authorizeRoute(req, res, next) {
     const pathName = req.path;
     const isRead = method === "GET" || method === "HEAD";
     if (role === "Auditor" && (!isRead || !(pathName === "/api/v1/files" || /^\/api\/v1\/files\/\d+(\/versions|\/retention)?$/.test(pathName) || /^\/api\/v1\/versions\/\d+\/chunks$/.test(pathName) || /^\/api\/v1\/backups\/\d+$/.test(pathName) || /^\/api\/v1\/restores\/\d+\/download$/.test(pathName) || pathName === "/api/v1/backups" || pathName === "/api/v1/restores" || pathName === "/api/v1/audit" || pathName === "/api/v1/reports/storage" || /^\/restore\/\d+$/.test(pathName)))) return errorResponse(res, 403, "FORBIDDEN", "Auditor access is read-only and limited to approved reporting and file data", req.correlationId);
-    if (role === "Employee" && (pathName === "/api/v1/audit" || pathName === "/api/v1/reports/storage" || pathName === "/test-db")) return errorResponse(res, 403, "FORBIDDEN", "This operation is not permitted for Employee", req.correlationId);
+    if (role === "Employee" && (pathName === "/api/v1/audit" || pathName === "/test-db")) return errorResponse(res, 403, "FORBIDDEN", "This operation is not permitted for Employee", req.correlationId);
     if (role !== "Employee") return next();
 
     let sql;
@@ -388,6 +388,50 @@ async function callTeamBStorageCompute({ backupId, fileId, versionId, objectKey,
     };
 }
 
+async function callTeamBChunkRestore({ backupId, versionId, correlationId }) {
+    if (!TEAM_B_BASE_URL) throw Object.assign(new Error("TEAM_B_BASE_URL is not configured"), { code: "TEAM_B_NOT_CONFIGURED" });
+    const headers = { "X-Correlation-ID": correlationId || `restore-${backupId}` };
+    if (TEAM_B_AUTHORIZATION) {
+        headers.Authorization = TEAM_B_AUTHORIZATION;
+    } else if (TEAM_B_API_TOKEN) {
+        if (TEAM_B_AUTHORIZATION_SCHEME === undefined) throw new Error("TEAM_B_API_TOKEN is set but TEAM_B_AUTHORIZATION_SCHEME is not configured");
+        headers.Authorization = TEAM_B_AUTHORIZATION_SCHEME
+            ? `${TEAM_B_AUTHORIZATION_SCHEME} ${TEAM_B_API_TOKEN}`
+            : TEAM_B_API_TOKEN;
+    }
+
+    let response;
+    try {
+        const query = new URLSearchParams({ version_id: String(versionId) });
+        response = await fetch(
+            `${TEAM_B_BASE_URL}/api/v1/dedup/backup/${encodeURIComponent(backupId)}/restore?${query}`,
+            { headers, signal: AbortSignal.timeout(120000) }
+        );
+    } catch (error) {
+        throw Object.assign(new Error(`Team B chunk restore request failed: ${error.cause?.message || error.message}`), { code: "TEAM_B_RESTORE_UNAVAILABLE" });
+    }
+    if (!response.ok) {
+        let message = `Team B chunk restore failed (HTTP ${response.status})`;
+        let code = "TEAM_B_RESTORE_FAILED";
+        try {
+            const payload = await response.json();
+            code = payload.error?.code || code;
+            message = payload.error?.message || message;
+        } catch { /* Error response was not JSON. */ }
+        throw Object.assign(new Error(message), { code });
+    }
+    if (response.headers.get("X-Backup-ID") !== String(backupId) ||
+        response.headers.get("X-Version-ID") !== String(versionId)) {
+        throw Object.assign(new Error("Team B reconstructed bytes do not match the requested backup and version"), { code: "TEAM_B_RESTORE_ID_MISMATCH" });
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const returnedHash = response.headers.get("X-Content-SHA256");
+    if (!returnedHash || createHash("sha256").update(bytes).digest("hex") !== returnedHash) {
+        throw Object.assign(new Error("Team B reconstructed byte stream failed its checksum"), { code: "TEAM_B_RESTORE_CHECKSUM_FAILED" });
+    }
+    return bytes;
+}
+
 async function scheduleBackupWithTeamA({
     backupId,
     userId,
@@ -551,6 +595,36 @@ async function createTeamBManifest({ backupId, fileId, versionId, objectKey, cor
         console.error(`Team B manifest compute failed for backup ${backupId}:`, safeMessage);
         return { status: "FAILED", error: safeMessage };
     }
+}
+
+async function ensureTeamBManifestForRestore(restore, correlationId) {
+    if (!TEAM_B_BASE_URL) throw Object.assign(new Error("Team B chunk manifest service is not configured"), { code: "TEAM_B_NOT_CONFIGURED" });
+    let attemptedCompute = false;
+    for (let attempt = 0; attempt < 120; attempt++) {
+        const rows = await queryAsync(
+            "SELECT team_b_manifest_status FROM backup_jobs WHERE backup_id=?",
+            [restore.backup_id]
+        );
+        const status = rows[0]?.team_b_manifest_status || "UNKNOWN";
+        if (status === "READY") return;
+        if (["FAILED", "SKIPPED", "NOT_REQUESTED"].includes(status) && !attemptedCompute) {
+            attemptedCompute = true;
+            const result = await createTeamBManifest({
+                backupId: restore.backup_id,
+                fileId: restore.file_id,
+                versionId: restore.version_id,
+                objectKey: restore.backup_object_key,
+                correlationId,
+            });
+            if (result.status === "READY") return;
+            if (result.status === "FAILED" || result.status === "SKIPPED") {
+                throw Object.assign(new Error(result.error || "Team B could not prepare the chunk manifest"), { code: "TEAM_B_MANIFEST_FAILED" });
+            }
+        }
+        if (status === "UNKNOWN") break;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    throw Object.assign(new Error("Team B chunk manifest is not ready for this backup"), { code: "TEAM_B_MANIFEST_NOT_READY" });
 }
 
 async function runBackupWorker(backupId, userId, fileId, versionId, correlationId, idempotencyKey) {
@@ -1449,7 +1523,7 @@ app.post("/api/v1/backups", (req, res) => {
             // -------------------------------------------------
 
             const fileSql = `
-                SELECT file_id, source_path AS object_key
+                SELECT file_id, user_id, source_path AS object_key
                 FROM files
                 WHERE file_id = ?
             `;
@@ -1479,6 +1553,12 @@ app.post("/api/v1/backups", (req, res) => {
                             correlationId
                         );
                     }
+
+                    // Store and execute the backup under the file owner's identity.
+                    // Admins may initiate backups for another user's files, so the
+                    // authenticated Admin ID must not be used for the worker's
+                    // file/version ownership lookup.
+                    const backupOwnerId = fileResults[0].user_id;
 
                     // -------------------------------------------------
                     // CHECK VERSION BELONGS TO FILE
@@ -1552,7 +1632,7 @@ app.post("/api/v1/backups", (req, res) => {
                                 db.query(
                                     insertSql,
                                     [
-                                        user_id,
+                                        backupOwnerId,
                                         file_id,
                                         version_id,
                                         backup_type,
@@ -1612,7 +1692,7 @@ app.post("/api/v1/backups", (req, res) => {
                                         db.query(
                                             auditSql,
                                             [
-                                                user_id,
+                                                req.identity.userId,
                                                 backupId,
                                                 correlationId
                                             ],
@@ -1656,7 +1736,7 @@ app.post("/api/v1/backups", (req, res) => {
 
                                                     scheduleBackupWithTeamA({
                                                         backupId,
-                                                        userId: user_id,
+                                                        userId: backupOwnerId,
                                                         fileId: file_id,
                                                         backupType: backup_type,
                                                         objectKey: fileResults[0].object_key,
@@ -1668,18 +1748,19 @@ app.post("/api/v1/backups", (req, res) => {
                                                                 .catch((stateError) => console.error(`Could not persist Team A state for backup ${backupId}:`, stateError.message));
                                                             successResponse(res, 201, {
                                                                 backup_id: backupId,
+                                                                user_id: backupOwnerId,
                                                                 state: "REQUESTED",
                                                                 version_id,
                                                                 backup_type,
                                                                 idempotency_key: idempotencyKey,
                                                                 team_a: { status: "SCHEDULED", job_id: teamA.job_id }
                                                             }, correlationId);
-                                                            setImmediate(() => runBackupWorker(backupId, user_id, file_id, version_id, correlationId, idempotencyKey));
+                                                            setImmediate(() => runBackupWorker(backupId, backupOwnerId, file_id, version_id, correlationId, idempotencyKey));
                                                         })
                                                         .catch(async (teamAError) => {
                                                             console.error("Team A integration failed:", teamAError.message);
                                                             await queryAsync("UPDATE backup_jobs SET state='FAILED', failure_reason=?, team_a_job_state='FAILED' WHERE backup_id=? AND state='REQUESTED'", ["TEAM_A_SCHEDULING_FAILED", backupId]).catch((stateError) => console.error(`Could not persist Team A scheduling failure for backup ${backupId}:`, stateError.message));
-                                                            await queryAsync("INSERT INTO audit_log (actor_id, action, entity_type, entity_id, correlation_id) VALUES (?, 'BACKUP_FAILED', 'BACKUP_JOBS', ?, ?)", [user_id, backupId, correlationId]).catch(() => {});
+                                                            await queryAsync("INSERT INTO audit_log (actor_id, action, entity_type, entity_id, correlation_id) VALUES (?, 'BACKUP_FAILED', 'BACKUP_JOBS', ?, ?)", [req.identity.userId, backupId, correlationId]).catch(() => {});
                                                             if (!res.headersSent) errorResponse(res, 502, "TEAM_A_SCHEDULING_FAILED", "Backup could not be scheduled", correlationId);
                                                         });
                                                 });
@@ -2728,18 +2809,53 @@ app.get("/api/v1/restores/:restoreId/download", async (req, res) => {
     const restoreId = Number(req.params.restoreId);
     if (!Number.isSafeInteger(restoreId) || restoreId < 1) return errorResponse(res, 400, "INVALID_RESTORE_ID", "Invalid restore ID", req.correlationId);
     try {
-        const rows = await queryAsync("SELECT restored_object_key, commit_status FROM restore_requests WHERE restore_id=?", [restoreId]);
+        const rows = await queryAsync(
+            `SELECT rr.restore_id, rr.backup_id, rr.version_id, rr.user_id,
+                    rr.restored_object_key, rr.commit_status, bj.file_id,
+                    bj.backup_object_key, bj.team_b_manifest_status, f.file_name,
+                    fv.checksum, fv.size_bytes
+             FROM restore_requests rr
+             JOIN backup_jobs bj ON bj.backup_id=rr.backup_id
+             JOIN files f ON f.file_id=bj.file_id
+             JOIN file_versions fv ON fv.version_id=rr.version_id AND fv.file_id=bj.file_id
+             WHERE rr.restore_id=?`,
+            [restoreId]
+        );
         if (!rows.length) return errorResponse(res, 404, "RESTORE_NOT_FOUND", "Restore request not found", req.correlationId);
         if (rows[0].commit_status !== "COMPLETED" || !rows[0].restored_object_key) return errorResponse(res, 409, "RESTORE_NOT_COMPLETED", "Restored file is not available", req.correlationId);
-        const object = await s3Client.send(new GetObjectCommand({ Bucket: MINIO_BUCKET, Key: rows[0].restored_object_key }));
-        const bytes = await objectToBuffer(object.Body);
+        const restore = rows[0];
+        await ensureTeamBManifestForRestore(restore, req.correlationId);
+        const bytes = await callTeamBChunkRestore({
+            backupId: restore.backup_id,
+            versionId: restore.version_id,
+            correlationId: req.correlationId,
+        });
+        const checksum = createHash("sha256").update(bytes).digest("hex");
+        if (checksum !== String(restore.checksum).toLowerCase() || bytes.length !== Number(restore.size_bytes)) {
+            return errorResponse(res, 409, "INTEGRITY_CHECK_FAILED", "Reconstructed chunks do not match the original file checksum and size", req.correlationId);
+        }
+        await s3Client.send(new PutObjectCommand({
+            Bucket: MINIO_BUCKET,
+            Key: restore.restored_object_key,
+            Body: bytes,
+            ContentLength: bytes.length,
+            ContentType: "application/octet-stream",
+            Metadata: { sha256: checksum, sourceVersion: String(restore.version_id) }
+        }));
+        const verifyResponse = await s3Client.send(new GetObjectCommand({ Bucket: MINIO_BUCKET, Key: restore.restored_object_key }));
+        const verifiedBytes = await objectToBuffer(verifyResponse.Body);
+        if (verifiedBytes.length !== bytes.length || createHash("sha256").update(verifiedBytes).digest("hex") !== checksum) {
+            return errorResponse(res, 502, "RESTORE_VERIFY_FAILED", "Reconstructed restore object failed storage verification", req.correlationId);
+        }
         res.setHeader("Content-Type", "application/octet-stream");
-        res.setHeader("Content-Length", bytes.length);
-        res.setHeader("Content-Disposition", `attachment; filename="restore-${restoreId}"`);
-        return res.status(200).send(bytes);
+        res.setHeader("Content-Length", verifiedBytes.length);
+        const safeFilename = String(restore.file_name || `restore-${restoreId}`).replace(/[\r\n"\\]/g, "_");
+        res.setHeader("Content-Disposition", `attachment; filename="${safeFilename}"`);
+        return res.status(200).send(verifiedBytes);
     } catch (err) {
         if (err.code === "NoSuchKey" || err.name === "NoSuchKey" || err.name === "NotFound") return errorResponse(res, 404, "RESTORED_OBJECT_MISSING", "Restored file is unavailable in object storage", req.correlationId);
-        return errorResponse(res, 502, "RESTORE_DOWNLOAD_FAILED", "Could not retrieve restored file", req.correlationId);
+        const status = err.code === "INTEGRITY_CHECK_FAILED" || err.code === "TEAM_B_MANIFEST_NOT_READY" ? 409 : 502;
+        return errorResponse(res, status, err.code || "RESTORE_DOWNLOAD_FAILED", err.message || "Could not reconstruct and retrieve restored file", req.correlationId);
     }
 });
 
@@ -2764,7 +2880,8 @@ async function executeRestore(restoreId, req, res) {
     try {
         const rows = await queryAsync(
             `SELECT rr.restore_id, rr.backup_id, rr.version_id, rr.user_id, rr.commit_status,
-                    rr.restored_object_key, rr.correlation_id, bj.file_id, bj.state AS backup_state, f.file_name,
+                    rr.restored_object_key, rr.correlation_id, bj.file_id, bj.backup_object_key,
+                    bj.team_b_manifest_status, bj.state AS backup_state, f.file_name,
                     f.source_path, fv.object_key AS version_object_key, fv.checksum,
                     fv.size_bytes, fv.state AS version_state, rp.duration_days,
                     DATEDIFF(CURDATE(), fv.created_at) AS age_days
@@ -2785,6 +2902,7 @@ async function executeRestore(restoreId, req, res) {
         if (!["PENDING", "FAILED"].includes(restore.commit_status)) return errorResponse(res, 409, "RESTORE_IN_PROGRESS", "Restore is already being processed", req.correlationId);
         if (restore.version_state !== "COMMITTED") return errorResponse(res, 409, "VERSION_NOT_COMMITTED", "Only committed versions can be restored", req.correlationId);
         if (restore.duration_days == null || Number(restore.age_days) >= Number(restore.duration_days)) return errorResponse(res, 409, "RETENTION_EXPIRED", "Version retention has expired or no retention policy applies", req.correlationId);
+        await ensureTeamBManifestForRestore(restore, req.correlationId);
         const updated = await queryAsync(
             `UPDATE restore_requests SET commit_status='RUNNING', error_message=NULL
              WHERE restore_id=? AND commit_status IN ('PENDING','FAILED')`,
@@ -2792,13 +2910,15 @@ async function executeRestore(restoreId, req, res) {
         );
         if (!updated.affectedRows) return errorResponse(res, 409, "RESTORE_IN_PROGRESS", "Restore state changed before execution", req.correlationId);
 
-        const sourceKey = restore.version_object_key || restore.source_path;
-        if (!sourceKey || !restore.checksum || restore.size_bytes == null) throw Object.assign(new Error("Version has no verifiable stored object reference"), { code: "VERSION_OBJECT_UNAVAILABLE" });
-        const sourceResponse = await s3Client.send(new GetObjectCommand({ Bucket: MINIO_BUCKET, Key: sourceKey }));
-        const bytes = await objectToBuffer(sourceResponse.Body);
+        if (!restore.checksum || restore.size_bytes == null) throw Object.assign(new Error("Version has no verifiable checksum and size"), { code: "VERSION_METADATA_UNAVAILABLE" });
+        const bytes = await callTeamBChunkRestore({
+            backupId: restore.backup_id,
+            versionId: restore.version_id,
+            correlationId: req.correlationId,
+        });
         const checksum = createHash("sha256").update(bytes).digest("hex");
         if (checksum !== String(restore.checksum).toLowerCase() || bytes.length !== Number(restore.size_bytes)) {
-            throw Object.assign(new Error("Stored version content does not match authoritative checksum and size"), { code: "INTEGRITY_CHECK_FAILED" });
+            throw Object.assign(new Error("Reconstructed chunks do not match authoritative version checksum and size"), { code: "INTEGRITY_CHECK_FAILED" });
         }
         outputKey = `users/${restore.user_id}/restores/${restoreId}/${path.basename(restore.file_name)}`;
         await s3Client.send(new PutObjectCommand({
@@ -2830,7 +2950,7 @@ async function executeRestore(restoreId, req, res) {
         const code = err.code || "RESTORE_EXECUTION_FAILED";
         if (outputKey) await s3Client.send(new DeleteObjectCommand({ Bucket: MINIO_BUCKET, Key: outputKey })).catch(() => {});
         try {
-            await queryAsync("UPDATE restore_requests SET commit_status='FAILED', error_message=? WHERE restore_id=? AND commit_status='RUNNING'", [code, restoreId]);
+            await queryAsync("UPDATE restore_requests SET commit_status='FAILED', error_message=? WHERE restore_id=? AND commit_status IN ('PENDING','RUNNING')", [code, restoreId]);
             if (restore) await queryAsync(
                 `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, correlation_id) VALUES (?, 'RESTORE_FAILED', 'RESTORE_REQUESTS', ?, ?)`,
                 [req.identity.userId, restoreId, req.correlationId]
@@ -3227,41 +3347,45 @@ app.get("/api/v1/audit", (req, res) => {
 
     let sql = `
         SELECT
-            audit_id,
-            actor_id,
-            action,
-            entity_type,
-            entity_id,
-            correlation_id,
-            created_at
-        FROM audit_log
+            al.audit_id,
+            al.actor_id,
+            COALESCE(NULLIF(u.name, ''), NULLIF(u.username, ''), CONCAT('User #', al.actor_id)) AS actor_name,
+            r.role_name AS actor_role,
+            al.action,
+            al.entity_type,
+            al.entity_id,
+            al.correlation_id,
+            al.created_at
+        FROM audit_log al
+        LEFT JOIN users u ON u.user_id = al.actor_id
+        LEFT JOIN roles r ON r.role_id = u.role_id
         WHERE 1 = 1
     `;
 
     const params = [];
 
     if (actor_id) {
-        sql += ` AND actor_id = ?`;
+        sql += ` AND al.actor_id = ?`;
         params.push(actor_id);
     }
 
     if (entity_type) {
-        sql += ` AND entity_type = ?`;
+        sql += ` AND al.entity_type = ?`;
         params.push(entity_type);
     }
 
     if (entity_id) {
-        sql += ` AND entity_id = ?`;
+        sql += ` AND al.entity_id = ?`;
         params.push(entity_id);
     }
 
     if (correlation_id) {
-        sql += ` AND correlation_id = ?`;
+        sql += ` AND al.correlation_id = ?`;
         params.push(correlation_id);
     }
 
     sql += `
-        ORDER BY created_at DESC
+        ORDER BY al.created_at DESC
         LIMIT 100
     `;
 
@@ -3293,7 +3417,9 @@ app.get("/api/v1/audit", (req, res) => {
 // =====================================================
 
 app.get("/api/v1/reports/storage", (req, res) => {
-
+    const employeeOnly = req.identity.role === "Employee";
+    const employeeJoin = employeeOnly ? "AND f.user_id = ?" : "";
+    const employeeWhere = employeeOnly ? "WHERE f.file_id IS NOT NULL" : "";
     const sql = `
         SELECT
             sl.location_id,
@@ -3309,7 +3435,7 @@ app.get("/api/v1/reports/storage", (req, res) => {
         FROM storage_locations sl
 
         LEFT JOIN files f
-            ON f.location_id = sl.location_id
+            ON f.location_id = sl.location_id ${employeeJoin}
 
         LEFT JOIN (
             SELECT
@@ -3323,6 +3449,8 @@ app.get("/api/v1/reports/storage", (req, res) => {
         LEFT JOIN file_versions fv
             ON fv.version_id = latest.latest_version_id
 
+        ${employeeWhere}
+
         GROUP BY
             sl.location_id,
             sl.path,
@@ -3331,7 +3459,7 @@ app.get("/api/v1/reports/storage", (req, res) => {
         ORDER BY sl.location_id
     `;
 
-    db.query(sql, (err, results) => {
+    db.query(sql, employeeOnly ? [req.identity.userId] : [], (err, results) => {
 
         if (err) {
             return errorResponse(

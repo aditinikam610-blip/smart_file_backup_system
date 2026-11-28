@@ -12,7 +12,10 @@ async function getDedupResult(backupIdOrObject, options = {}) {
 
   let resultId = null;
   if (typeof backupIdOrObject === "object" && backupIdOrObject !== null) {
-    resultId = backupIdOrObject.dedup_result_id || backupIdOrObject.result_id;
+    resultId =
+      backupIdOrObject.dedup_result_id ||
+      backupIdOrObject.team_b_dedup_result_id ||
+      backupIdOrObject.result_id;
   } else if (typeof backupIdOrObject === "string") {
     if (backupIdOrObject.startsWith("ded_")) {
       resultId = backupIdOrObject;

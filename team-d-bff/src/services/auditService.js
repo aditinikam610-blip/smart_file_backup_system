@@ -41,16 +41,8 @@ async function getAuditLogs(reqCorrelationId, user) {
   const teamCOptions = { user, correlationId: reqCorrelationId };
   const log = toArray(await teamCClient.getAuditLog(teamCOptions));
 
-  // Team C stores only actor_id. Resolve names when the caller may list users (IT Admin);
-  // Auditors are not allowed to, so they fall back to "User #id".
-  const names = new Map();
-  try {
-    const users = toArray(await teamCClient.getUsers(teamCOptions));
-    users.forEach((u) => names.set(String(u.user_id), { name: u.username || u.name, role: u.role || u.role_name }));
-  } catch (_) { /* not permitted or unavailable */ }
-
   const formattedLogs = log.map((item) => {
-    const who = item.actor_id !== undefined ? names.get(String(item.actor_id)) : null;
+    const who = { name: item.actor_name, role: item.actor_role };
     return {
       timestamp: item.timestamp || item.created_at || new Date().toISOString(),
       user: item.user || item.actor || who?.name || (item.actor_id !== undefined ? `User #${item.actor_id}` : "unknown"),

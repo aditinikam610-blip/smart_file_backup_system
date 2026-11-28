@@ -204,3 +204,44 @@ def verify_minio_backup(
         "files": files,
         "failure_reason": None if verified else "One or more stored chunks failed hash verification",
     }
+
+
+def reconstruct_minio_backup(
+    store: MinioStore,
+    backup_id: str,
+    version_id: str | None = None,
+) -> tuple[bytes, dict[str, Any]]:
+    """Reassemble one backup from its ordered, content-addressed chunks."""
+    manifests = store.get_manifests(str(backup_id))
+    if version_id is not None:
+        manifests = [
+            manifest for manifest in manifests
+            if str(manifest.get("version_id")) == str(version_id)
+        ]
+    if not manifests:
+        raise LookupError(f"No stored manifest found for backup_id '{backup_id}'")
+    if len(manifests) != 1:
+        raise ValueError("Backup ID does not identify exactly one file manifest")
+
+    manifest = manifests[0]
+    algorithm = str(manifest.get("hash_algorithm") or "sha256")
+    hasher = Hasher(algorithm)
+    chunks = sorted(manifest.get("chunks", []), key=lambda chunk: int(chunk["chunk_index"]))
+    if len(chunks) != int(manifest.get("total_chunks", -1)):
+        raise ValueError("Stored chunk manifest is incomplete")
+
+    assembled = bytearray()
+    for expected_index, chunk in enumerate(chunks):
+        if int(chunk["chunk_index"]) != expected_index:
+            raise ValueError("Stored chunk manifest has a missing or repeated chunk index")
+        bucket = str(chunk.get("bucket") or store.default_bucket)
+        data = store.get_bytes(bucket, str(chunk["object_key"]))
+        if len(data) != int(chunk["size_bytes"]):
+            raise ValueError(f"Stored chunk {expected_index} has an invalid size")
+        if hasher.hash(data) != str(chunk["hash"]):
+            raise ValueError(f"Stored chunk {expected_index} failed hash verification")
+        assembled.extend(data)
+
+    if len(assembled) != int(manifest.get("original_size", -1)):
+        raise ValueError("Reconstructed backup size does not match its manifest")
+    return bytes(assembled), manifest

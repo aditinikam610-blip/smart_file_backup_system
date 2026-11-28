@@ -94,8 +94,6 @@ async function getDashboard(user, options = {}) {
     teamCClient.getStorageReport(teamCOptions),
     teamCClient.getFiles(user, teamCOptions),
     teamCClient.getRestores(user, teamCOptions),
-    teamBClient.getDedupMetrics({ correlationId: options.correlationId }),
-    teamBClient.getChunkIndex({ correlationId: options.correlationId }),
   ]);
 
   const [
@@ -105,8 +103,6 @@ async function getDashboard(user, options = {}) {
     storageRes,
     filesRes,
     restoresRes,
-    dedupMetricsRes,
-    chunkIndexRes,
   ] = results;
 
  
@@ -159,63 +155,63 @@ async function getDashboard(user, options = {}) {
       : null;
 
 
-  // Team B metrics have operational statistics nested inside the response.
-  const dedupResponse =
-    dedupMetricsRes.status === "fulfilled"
-      ? getPayload(dedupMetricsRes.value)
-      : null;
-
-  const chunkResponse =
-    chunkIndexRes.status === "fulfilled"
-      ? getPayload(chunkIndexRes.value)
-      : null;
-
-  const operational =
-    dedupResponse?.operational_stats ||
-    dedupResponse?.data?.operational_stats ||
-    {};
-
-  const chunkData = chunkResponse || {};
+  // Build chunk counts from this user's completed backups.
+  const completedBackups = Array.isArray(backups)
+    ? backups.filter((backup) =>
+        ["COMMITTED", "COMPLETED"].includes(
+          String(backup.state ?? backup.status).toUpperCase()
+        )
+      )
+    : [];
+  const perBackupDedup = await Promise.all(
+    completedBackups.map(async (backup) => {
+      try {
+        const result = await teamBClient.getDedupResult(backup, {
+          correlationId: options.correlationId,
+        });
+        return result && result.available !== false ? result : null;
+      } catch {
+        return null;
+      }
+    })
+  );
+  const userDedupResults = perBackupDedup.filter(Boolean);
+  const scopedUniqueChunks = userDedupResults.reduce(
+    (sum, result) => sum + (Number(result.unique_chunks) || 0),
+    0
+  );
+  const scopedDuplicateChunks = userDedupResults.reduce(
+    (sum, result) => sum + (Number(result.duplicate_chunks) || 0),
+    0
+  );
+  const scopedTotalChunks = userDedupResults.reduce(
+    (sum, result) => sum + (Number(result.total_chunks) ||
+      (Number(result.unique_chunks) || 0) + (Number(result.duplicate_chunks) || 0)),
+    0
+  );
 
   // A zero is a real value, not the same as unavailable.
-  const savingsRatio =
-    operational.savings_ratio ??
-    operational.global_savings_ratio ??
-    dedupResponse?.savings_ratio ??
-    dedupResponse?.global_savings_ratio;
-  const uniqueChunks =
-    operational.unique_chunks ?? dedupResponse?.unique_chunks ?? chunkData.unique_chunks;
-  const duplicateChunks =
-    operational.duplicate_chunks ??
-    dedupResponse?.duplicate_chunks ??
-    chunkData.duplicate_chunks;
-  const totalChunks =
-    operational.total_chunks ?? dedupResponse?.total_chunks ?? chunkData.total_chunks;
+  const uniqueChunks = userDedupResults.length ? scopedUniqueChunks : undefined;
+  const duplicateChunks = userDedupResults.length ? scopedDuplicateChunks : undefined;
+  const totalChunks = userDedupResults.length ? scopedTotalChunks : undefined;
+  const scopedSavingsRatio = scopedTotalChunks > 0
+    ? scopedDuplicateChunks / scopedTotalChunks
+    : undefined;
+  const reportSavingsRatio = userDedupResults.length ? scopedSavingsRatio : undefined;
   const teamBAvailable = [
-    savingsRatio,
     uniqueChunks,
     duplicateChunks,
     totalChunks,
-    chunkData.indexed_chunks,
   ].some((value) => typeof value === "number" && Number.isFinite(value));
 
   const dedupSummary = teamBAvailable
     ? {
       available: true,
-      savings_ratio: savingsRatio,
+      savings_ratio: reportSavingsRatio,
       unique_chunks: uniqueChunks,
       duplicate_chunks: duplicateChunks,
-      total_chunks: totalChunks ?? chunkData.indexed_chunks,
-      original_bytes: operational.original_bytes,
-      stored_bytes: operational.stored_bytes,
-      bytes_saved: operational.bytes_saved,
-      manifest_count: operational.manifest_count,
-      coverage_percent:
-        typeof chunkData.coverage_percent === "number"
-          ? chunkData.coverage_percent
-          : typeof chunkData.coverage_ratio === "number"
-            ? chunkData.coverage_ratio * 100
-            : undefined,
+      total_chunks: totalChunks,
+      manifest_count: userDedupResults.length,
       source: "Team B API",
     }
     : { available: false };

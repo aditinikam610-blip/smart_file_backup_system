@@ -29,6 +29,7 @@ export function Restore() {
   const [selectedVersionId, setSelectedVersionId] = useState("");
   const [modalLoading, setModalLoading] = useState(false);
   const [submittingRestore, setSubmittingRestore] = useState(false);
+  const [downloadingRestoreId, setDownloadingRestoreId] = useState(null);
 
   const fetchRestores = async (showLoading = true) => {
     if (showLoading) setLoading(true);
@@ -138,6 +139,30 @@ export function Restore() {
     }
   };
 
+  const handleDownload = async (restore) => {
+    setDownloadingRestoreId(restore.restore_id);
+    try {
+      const { blob, contentDisposition } = await api.downloadRestore(restore.restore_id);
+      const encodedFilename = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+      const quotedFilename = contentDisposition.match(/filename="?([^";]+)"?/i)?.[1];
+      const filename = encodedFilename
+        ? decodeURIComponent(encodedFilename)
+        : quotedFilename || `restore-${restore.restore_id}`;
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (err) {
+      addToast(err.message || "Failed to download restored file.", "error");
+    } finally {
+      setDownloadingRestoreId(null);
+    }
+  };
+
   return (
     <div>
       <PageHeader
@@ -180,7 +205,7 @@ export function Restore() {
               <thead>
                 <tr>
                   <th>Restore ID</th>
-                  <th>File ID</th>
+                  <th>Backup ID</th>
                   <th>Version ID</th>
                   <th>Requested By</th>
                   <th>State</th>
@@ -199,7 +224,7 @@ export function Restore() {
                           {r.restore_id}
                         </span>
                       </td>
-                      <td style={{ fontFamily: "monospace" }}>{r.file_id}</td>
+                      <td style={{ fontFamily: "monospace" }}>{r.backup_id ?? "N/A"}</td>
                       <td>
                         <Badge variant="info">{r.version_id}</Badge>
                       </td>
@@ -229,12 +254,18 @@ export function Restore() {
                           ) : (
                             <a
                               href={r.download_url || "#"}
-                              target="_blank"
-                              rel="noreferrer"
+                              target={r.download_url?.startsWith("/api/v1/ui/") ? undefined : "_blank"}
+                              rel={r.download_url?.startsWith("/api/v1/ui/") ? undefined : "noreferrer"}
+                              onClick={(event) => {
+                                if (r.download_url?.startsWith("/api/v1/ui/")) {
+                                  event.preventDefault();
+                                  handleDownload(r);
+                                }
+                              }}
                               className="btn btn-primary btn-sm"
                               style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                             >
-                              <Download size={14} /> Download File
+                              <Download size={14} /> {downloadingRestoreId === r.restore_id ? "Downloading..." : "Download File"}
                             </a>
                           )
                         ) : r.state === "FAILED" ? (

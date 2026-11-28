@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Header, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app.chunking.fixed import fixed_size_chunks
@@ -9,7 +10,7 @@ from app.dedup.engine import (
 from app.index.hashmap_index import HashMapIndex
 from app.hashing.hasher import Hasher
 from app.api.contracts import success_envelope
-from app.services.minio_processing import deduplicate_minio_object
+from app.services.minio_processing import deduplicate_minio_object, reconstruct_minio_backup
 from app.services.minio_store import MinioConfigurationError, MinioStore
 
 
@@ -176,3 +177,35 @@ def get_dedup_result(
         raise HTTPException(status_code=404, detail="Deduplication result not found")
 
     return success_envelope(result, x_correlation_id)
+
+
+@router.get("/backup/{backup_id}/restore")
+def restore_backup_from_chunks(
+    backup_id: str,
+    version_id: str | None = None,
+    x_correlation_id: str | None = Header(default=None),
+):
+    try:
+        store = MinioStore.from_env()
+        content, manifest = reconstruct_minio_backup(
+            store,
+            backup_id,
+            version_id,
+        )
+        return Response(
+            content=content,
+            media_type="application/octet-stream",
+            headers={
+                "X-Correlation-ID": x_correlation_id or "",
+                "X-Backup-ID": str(backup_id),
+                "X-Version-ID": str(manifest["version_id"]),
+                "X-Chunk-Count": str(len(manifest.get("chunks", []))),
+                "X-Content-SHA256": Hasher("sha256").hash(content),
+            },
+        )
+    except MinioConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc))

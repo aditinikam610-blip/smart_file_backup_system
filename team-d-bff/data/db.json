@@ -2613,6 +2613,105 @@
   },
   "auditLog": [
     {
+      "timestamp": "2026-11-28T11:21:42.586Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "15",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T11:21:12.938Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "JEE_Main_2027_10_Full_Mock_Test_and_Explanations_PDF_pdf.pdf",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T11:13:26.466Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "BACKUP_STARTED",
+      "resource": "14",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T11:12:47.881Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "FILE_UPLOADED",
+      "resource": "Pratidnya-Patra_.pdf",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T11:11:13.144Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "BACKUP_STARTED",
+      "resource": "13",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T11:10:47.807Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "BACKUP_STARTED",
+      "resource": "12",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T11:05:58.233Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "BACKUP_STARTED",
+      "resource": "11",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T10:54:10.395Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "10",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T10:53:56.296Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "Student_Form_Print_1738150132.pdf",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T10:08:07.766Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "9",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T10:07:59.364Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "schema.txt",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
       "timestamp": "2026-11-28T05:49:12.187Z",
       "user": "user",
       "role": "Employee",

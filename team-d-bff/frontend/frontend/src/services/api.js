@@ -124,6 +124,30 @@ export const api = {
   // Restores
   getRestores: () => request("/restores"),
   getRestore: (restoreId) => request(`/restores/${encodeURIComponent(restoreId)}`),
+  downloadRestore: async (restoreId) => {
+    const token = localStorage.getItem("td_token");
+    const response = await fetch(
+      `${API_BASE}/restores/${encodeURIComponent(restoreId)}/download`,
+      {
+        headers: {
+          "X-Correlation-ID": generateCorrelationId(),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      }
+    );
+    if (!response.ok) {
+      let message = `Restore download failed (HTTP ${response.status}).`;
+      try {
+        const payload = await response.json();
+        message = payload?.error?.message || message;
+      } catch { /* response body may be binary or plain text */ }
+      throw new Error(message);
+    }
+    return {
+      blob: await response.blob(),
+      contentDisposition: response.headers.get("content-disposition") || "",
+    };
+  },
   createRestore: (fileId, versionId) =>
     request(`/files/${encodeURIComponent(fileId)}/versions/${encodeURIComponent(versionId)}/restore`, {
       method: "POST",

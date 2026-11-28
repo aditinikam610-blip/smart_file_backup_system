@@ -204,7 +204,7 @@ export function Restore() {
               <thead>
                 <tr>
                   <th>Restore ID</th>
-                  <th>File ID</th>
+                  <th>Backup ID</th>
                   <th>Version ID</th>
                   <th>Requested By</th>
                   <th>State</th>
@@ -223,7 +223,7 @@ export function Restore() {
                           {r.restore_id ?? "—"}
                         </span>
                       </td>
-                      <td style={{ fontFamily: "monospace" }}>{r.file_id ?? "—"}</td>
+                      <td style={{ fontFamily: "monospace" }}>{r.backup_id ?? r.backupId ?? "—"}</td>
                       <td>
                         <Badge variant="info">{r.version_id ?? "—"}</Badge>
                       </td>

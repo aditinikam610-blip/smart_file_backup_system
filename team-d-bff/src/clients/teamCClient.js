@@ -658,6 +658,7 @@ async function commitRestore(restoreId, options = {}) {
   const response = await request(
     `${config.teamC.baseUrl}/internal/v1/restores/commit`,
     {
+      timeout: 180000,
       method: "POST",
       headers: {
         ...makeHeaders(options),

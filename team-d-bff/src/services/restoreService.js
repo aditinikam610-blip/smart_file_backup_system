@@ -129,6 +129,33 @@ async function listRestores(user, options = {}) {
       ? result.items
       : [];
 
+  if (items.some((restore) => restore.backup_id == null)) {
+    const backupResult = await teamCClient.getBackups(user, {
+      user,
+      userId: user.user_id,
+      role: user.role,
+      correlationId: options.correlationId,
+    }).catch(() => null);
+    const backups = Array.isArray(backupResult)
+      ? backupResult
+      : Array.isArray(backupResult?.items)
+        ? backupResult.items
+        : [];
+    items = items.map((restore) => {
+      if (restore.backup_id != null) return restore;
+      const candidates = backups.filter((backup) =>
+        String(backup.file_id) === String(restore.file_id) &&
+        String(backup.version_id) === String(restore.version_id) &&
+        ["COMPLETED", "COMMITTED"].includes(
+          String(backup.state ?? backup.status).toUpperCase()
+        )
+      );
+      return candidates.length === 1
+        ? { ...restore, backup_id: candidates[0].backup_id }
+        : restore;
+    });
+  }
+
   // Employees can see only their own restore records.
   if (user.role === "Employee") {
     items = items.filter((restore) =>
