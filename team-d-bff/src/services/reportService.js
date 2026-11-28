@@ -54,8 +54,23 @@ function normalizeVerificationResult(result) {
   };
 }
 
+
+// Team C's /reports/storage returns a LIST (one row per storage location).
+// Collapse it into a single total so both the dashboard and reports can use it.
+function aggregateStorageLocations(report) {
+  if (!Array.isArray(report)) return report;
+  const locations = report.filter((l) => l && typeof l === "object");
+  const usedBytes = locations.reduce((sum, l) => sum + (Number(l.used_bytes) || 0), 0);
+  const capacityGb = locations.reduce((sum, l) => sum + (Number(l.capacity_gb) || 0), 0);
+  return {
+    locations,
+    used_bytes: usedBytes,
+    capacity_bytes: capacityGb * 1024 ** 3,
+  };
+}
+
 function normalizeStorageReport(response) {
-  const report = getPayload(response);
+  const report = aggregateStorageLocations(getPayload(response));
   if (!report || typeof report !== "object" || Array.isArray(report)) {
     return { available: false };
   }

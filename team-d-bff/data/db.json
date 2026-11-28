@@ -2613,6 +2613,96 @@
   },
   "auditLog": [
     {
+      "timestamp": "2026-11-28T05:49:12.187Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "8",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T05:44:49.415Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "7",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T05:44:33.694Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "Smart_File_Backup_System_GitHub_repo_link.docx",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T05:42:15.982Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "6",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T05:42:04.044Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "Smart_File_Backup_System_GitHub_repo_link.docx",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T05:20:00.013Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "BACKUP_STARTED",
+      "resource": "5",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T05:19:46.390Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "BACKUP_STARTED",
+      "resource": "4",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T05:14:20.230Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "3",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T05:11:49.247Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "2",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T05:11:11.793Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "Chemistry_PDF.pdf",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
       "timestamp": "2026-11-27T17:42:18.843Z",
       "user": "user",
       "role": "Employee",

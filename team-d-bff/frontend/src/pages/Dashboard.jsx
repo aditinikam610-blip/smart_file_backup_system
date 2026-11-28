@@ -174,7 +174,11 @@ export function Dashboard() {
           <div>
             <div className="kpi-label">Storage Used</div>
             <div className="kpi-value">
-              {stats?.storage_used_gb?.available !== false ? `${stats.storage_used_gb} GB` : "N/A"}
+              {stats?.storage_used_gb?.available !== false
+                ? (Number(stats.storage_used_gb) < 1
+                    ? `${(Number(stats.storage_used_gb) * 1024).toFixed(2)} MB`
+                    : `${Number(stats.storage_used_gb).toFixed(2)} GB`)
+                : "N/A"}
             </div>
             <div className="kpi-subtext">
               {team_c?.storage_chart?.total_gb

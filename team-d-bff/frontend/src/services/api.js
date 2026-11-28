@@ -169,11 +169,14 @@ export const api = {
   // User Management (IT Admin)
   getUsers: () => request("/users"),
   getUser: (userId) => request(`/users/${encodeURIComponent(userId)}`),
-  createUser: (name, username, role, password) =>
-    request("/users", {
+  createUser: (name, username, role, password, email) => {
+    const user = { name, username, role, password };
+    if (email?.trim()) user.email = email.trim();
+    return request("/users", {
       method: "POST",
-      body: JSON.stringify({ name, username, role, password }),
-    }),
+      body: JSON.stringify(user),
+    });
+  },
   updateUser: (userId, updateData) =>
     request(`/users/${encodeURIComponent(userId)}`, {
       method: "PATCH",

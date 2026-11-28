@@ -16,6 +16,7 @@ const restoreService = require("../src/services/restoreService");
 const dashboardService = require("../src/services/dashboardService");
 const reportService = require("../src/services/reportService");
 const auditService = require("../src/services/auditService");
+const userService = require("../src/services/userService");
 
 test("IDENTITY ADAPTER: 1. Successful mapping resolution from config", () => {
   const origMap = config.teamC.identityMap;
@@ -70,6 +71,183 @@ test("IDENTITY ADAPTER: 3. User ownership matching helper", () => {
     assert.equal(identityAdapter.matchesUser("u_102", empUser), false);
   } finally {
     config.teamC.identityMap = origMap;
+  }
+});
+
+test("USER SERVICE: user listing forwards the authenticated actor and correlation ID", async () => {
+  const originalMode = config.teamC.mode;
+  const originalGetUsers = teamCClient.getUsers;
+  const actor = {
+    user_id: "td-admin-1",
+    teamC_user_id: 41,
+    role: "IT Admin",
+    teamC_role: "IT Admin",
+  };
+  let receivedOptions;
+
+  config.teamC.mode = "real";
+  teamCClient.getUsers = async (options) => {
+    receivedOptions = options;
+    return [{
+      user_id: 7,
+      username: "staff",
+      name: "Staff Member",
+      email: "staff@example.test",
+      role: "Employee",
+      is_active: 1,
+    }];
+  };
+
+  try {
+    const users = await userService.listUsers(actor, "corr-users-list");
+    assert.equal(receivedOptions.user, actor);
+    assert.equal(receivedOptions.correlationId, "corr-users-list");
+    assert.equal(users[0].status, "ACTIVE");
+    assert.equal(users[0].email, "staff@example.test");
+    assert.equal(users[0].created_at, undefined);
+  } finally {
+    config.teamC.mode = originalMode;
+    teamCClient.getUsers = originalGetUsers;
+  }
+});
+
+test("USER SERVICE: enabling a disabled user goes directly to the supported update route", async () => {
+  const originalMode = config.teamC.mode;
+  const originalGetUser = teamCClient.getUser;
+  const originalUpdateUserStatus = teamCClient.updateUserStatus;
+  let receivedOptions;
+
+  config.teamC.mode = "mock";
+  teamCClient.getUser = async () => {
+    throw new Error("Disabled accounts cannot be read through the integration route.");
+  };
+  teamCClient.updateUserStatus = async (userId, status, options) => {
+    assert.equal(userId, "8");
+    assert.equal(status, "ACTIVE");
+    receivedOptions = options;
+    return { user_id: 8, is_active: true };
+  };
+
+  try {
+    const actor = { user_id: "u_102", role: "IT Admin" };
+    const updatedUser = await userService.updateUserStatus(
+      "8",
+      "ACTIVE",
+      actor,
+      "corr-user-enable"
+    );
+    assert.equal(receivedOptions.user, actor);
+    assert.equal(receivedOptions.correlationId, "corr-user-enable");
+    assert.equal(updatedUser.status, "ACTIVE");
+  } finally {
+    config.teamC.mode = originalMode;
+    teamCClient.getUser = originalGetUser;
+    teamCClient.updateUserStatus = originalUpdateUserStatus;
+  }
+});
+
+test("TEAM C USER API: list, create, and enable/disable assert the authenticated admin identity", async () => {
+  const originalMode = config.teamC.mode;
+  const originalSecret = config.teamC.serviceSecret;
+  const originalFetch = global.fetch;
+  const actor = {
+    user_id: "td-admin-1",
+    teamC_user_id: 41,
+    role: "IT Admin",
+    teamC_role: "IT Admin",
+  };
+  const requests = [];
+
+  config.teamC.mode = "real";
+  config.teamC.serviceSecret = "user_management_test_secret";
+  global.fetch = async (url, options) => {
+    requests.push({ url, ...options });
+    const payload = options.method === "POST"
+      ? { user_id: 8, username: "newstaff", role: "Employee", is_active: true }
+      : options.method === "PATCH"
+        ? { user_id: 8, is_active: false }
+        : [{
+          user_id: 8,
+          username: "newstaff",
+          name: "New Staff",
+          email: "newstaff@example.test",
+          role: "Employee",
+          is_active: true,
+        }];
+
+    return {
+      ok: true,
+      status: options.method === "POST" ? 201 : 200,
+      headers: { get: () => "application/json" },
+      json: async () => ({ data: payload, meta: { correlation_id: "corr-user-op" } }),
+    };
+  };
+
+  try {
+    const options = { user: actor, correlationId: "corr-user-op" };
+    await teamCClient.getUsers(options);
+    await teamCClient.createUser({
+      username: "newstaff",
+      password: "temporary-pass",
+      role: "Employee",
+      name: "New Staff",
+    }, options);
+    await teamCClient.updateUserStatus(8, "DISABLED", options);
+
+    assert.equal(requests.length, 3);
+    for (const request of requests) {
+      assert.equal(request.headers.Authorization, "Bearer user_management_test_secret");
+      assert.equal(request.headers["X-TeamC-User-Id"], "41");
+      assert.equal(request.headers["X-TeamC-Role"], "IT Admin");
+      assert.equal(request.headers["X-Correlation-ID"], "corr-user-op");
+    }
+
+    assert.equal(requests[0].url.endsWith("/api/v1/users"), true);
+    assert.equal(requests[1].method, "POST");
+    assert.equal(requests[1].url.endsWith("/api/v1/users"), true);
+    assert.equal(requests[2].method, "PATCH");
+    assert.equal(requests[2].url.endsWith("/api/v1/users/8"), true);
+    assert.deepEqual(JSON.parse(requests[2].body), { is_active: false });
+  } finally {
+    config.teamC.mode = originalMode;
+    config.teamC.serviceSecret = originalSecret;
+    global.fetch = originalFetch;
+  }
+});
+
+test("TEAM C USER API: missing or unmapped identity fails closed", async () => {
+  const originalMode = config.teamC.mode;
+  const originalMap = config.teamC.identityMap;
+  const originalFetch = global.fetch;
+  let requestMade = false;
+
+  config.teamC.mode = "real";
+  config.teamC.identityMap = '{"td-admin-1":41}';
+  global.fetch = async () => {
+    requestMade = true;
+    throw new Error("A request should not be made without mapped identity.");
+  };
+
+  try {
+    await assert.rejects(teamCClient.getUsers(), (err) => {
+      assert.equal(err.code, "IDENTITY_REQUIRED");
+      return true;
+    });
+
+    await assert.rejects(
+      teamCClient.getUsers({
+        user: { user_id: "td-unmapped", role: "IT Admin" },
+      }),
+      (err) => {
+        assert.equal(err.code, "IDENTITY_MAPPING_ERROR");
+        return true;
+      }
+    );
+    assert.equal(requestMade, false);
+  } finally {
+    config.teamC.mode = originalMode;
+    config.teamC.identityMap = originalMap;
+    global.fetch = originalFetch;
   }
 });
 

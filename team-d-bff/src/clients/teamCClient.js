@@ -133,6 +133,30 @@ function makeHeaders(arg1, arg2) {
   return headers;
 }
 
+function requireUserManagementIdentity(options = {}) {
+  if (config.teamC.mode !== "real" && config.teamC.mode !== "live") {
+    return;
+  }
+
+  const user = options.user;
+  if (!user) {
+    const err = new Error("Authenticated Team C user identity is required.");
+    err.status = 401;
+    err.code = "IDENTITY_REQUIRED";
+    throw err;
+  }
+
+  identityAdapter.getRequiredTeamCUserId(user);
+
+  const role = user.teamC_role ?? user.role;
+  if (!["Employee", "IT Admin", "Auditor"].includes(role)) {
+    const err = new Error("A valid Team C role is required.");
+    err.status = 400;
+    err.code = "INVALID_ROLE";
+    throw err;
+  }
+}
+
 
 function unwrapResponse(res) {
   if (res && typeof res === "object" && res.data !== undefined) {
@@ -708,6 +732,8 @@ async function getUsers(options = {}) {
     return usersMock.map(({ password, ...u }) => u);
   }
 
+  requireUserManagementIdentity(options);
+
   const response = await request(
     `${config.teamC.baseUrl}/api/v1/users`,
     { headers: makeHeaders(options) }
@@ -819,6 +845,8 @@ async function createUser(userData, options = {}) {
     return safeUser;
   }
 
+  requireUserManagementIdentity(options);
+
   const headers = {
     ...makeHeaders(options),
     "Content-Type": "application/json",
@@ -852,17 +880,37 @@ async function updateUser(userId, updateData, options = {}) {
     if (!user) return null;
     if (updateData.name) user.name = updateData.name;
     if (updateData.role) user.role = updateData.role;
+    if (typeof updateData.is_active === "boolean") {
+      user.status = updateData.is_active ? "ACTIVE" : "DISABLED";
+    }
     const { password, ...safeUser } = user;
     return safeUser;
+  }
+
+  requireUserManagementIdentity(options);
+  if (
+    !updateData ||
+    typeof updateData !== "object" ||
+    typeof updateData.is_active !== "boolean" ||
+    Object.keys(updateData).some((key) => key !== "is_active")
+  ) {
+    const err = new Error(
+      "Team C only supports changing a user's active status."
+    );
+    err.status = 501;
+    err.code = "UNSUPPORTED_OPERATION";
+    throw err;
   }
 
   return request(
     `${config.teamC.baseUrl}/api/v1/users/${encodeURIComponent(userId)}`,
     {
+      method: "PATCH",
       headers: {
         ...makeHeaders(options),
         "Content-Type": "application/json",
       },
+      body: JSON.stringify({ is_active: updateData.is_active }),
     }
   );
 }
@@ -890,20 +938,20 @@ async function updateUserStatus(userId, status, options = {}) {
   const isActive =
     typeof status === "boolean"
       ? status
-      : String(status).toUpperCase() === "ACTIVE";
+      : String(status).toUpperCase() === "ACTIVE"
+        ? true
+        : String(status).toUpperCase() === "DISABLED"
+          ? false
+          : null;
 
-  const response = await request(
-    `${config.teamC.baseUrl}/api/v1/users/${encodeURIComponent(userId)}`,
-    {
-      method: "PATCH",
-      headers: {
-        ...makeHeaders(options),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ is_active: isActive }),
-    }
-  );
+  if (isActive === null) {
+    const err = new Error("Status must be 'ACTIVE' or 'DISABLED'.");
+    err.status = 400;
+    err.code = "VALIDATION_ERROR";
+    throw err;
+  }
 
+  const response = await updateUser(userId, { is_active: isActive }, options);
   return unwrapResponse(response);
 }
 
@@ -918,16 +966,10 @@ async function resetPassword(userId, newPassword, options = {}) {
     return safeUser;
   }
 
-  return request(
-    `${config.teamC.baseUrl}/api/v1/users/${encodeURIComponent(
-      userId
-    )}/reset-password`,
-    {
-      method: "POST",
-      headers: makeHeaders(options),
-      body: JSON.stringify({ password: newPassword }),
-    }
-  );
+  const err = new Error("Team C does not support administrator password reset.");
+  err.status = 501;
+  err.code = "UNSUPPORTED_OPERATION";
+  throw err;
 }
 
 async function changePassword(userId, currentPassword, newPassword, options = {}) {

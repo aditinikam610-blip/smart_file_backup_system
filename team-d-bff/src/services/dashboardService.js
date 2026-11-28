@@ -38,9 +38,24 @@ function getCollection(response, propertyNames) {
   return null;
 }
 
+
+// Team C's /reports/storage returns a LIST (one row per storage location).
+// Collapse it into a single total so both the dashboard and reports can use it.
+function aggregateStorageLocations(report) {
+  if (!Array.isArray(report)) return report;
+  const locations = report.filter((l) => l && typeof l === "object");
+  const usedBytes = locations.reduce((sum, l) => sum + (Number(l.used_bytes) || 0), 0);
+  const capacityGb = locations.reduce((sum, l) => sum + (Number(l.capacity_gb) || 0), 0);
+  return {
+    locations,
+    used_bytes: usedBytes,
+    capacity_bytes: capacityGb * 1024 ** 3,
+  };
+}
+
 function normalizeStorageReport(response) {
   if (!response || typeof response !== "object") return null;
-  const report = getPayload(response);
+  const report = aggregateStorageLocations(getPayload(response));
   const usedBytes = report.used_bytes ?? report.usedBytes;
   const capacityBytes =
     report.capacity_bytes ?? report.total_bytes ?? report.capacityBytes;
@@ -276,7 +291,10 @@ active_jobs: Array.isArray(queue)
     },
 
     team_c: {
-      available: files !== null && storageReport?.available === true,
+      // Employees are not allowed to read the system-wide storage report, so only files matter for them.
+      available:
+        files !== null &&
+        (user.role === "Employee" || storageReport?.available === true),
       backups_available: backups !== null,
       restores_available: restores !== null,
       storage_chart:

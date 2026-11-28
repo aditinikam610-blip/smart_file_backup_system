@@ -9,17 +9,21 @@ import { Modal } from "../components/common/Modal";
 import { SkeletonTable } from "../components/common/Skeleton";
 import { StateMessage } from "../components/common/StateMessage";
 import { useToast } from "../components/common/Toast";
-import { Users as UsersIcon, UserPlus, KeyRound, UserCheck, UserX, RefreshCw } from "lucide-react";
+import { UserPlus, KeyRound, UserCheck, UserX, RefreshCw } from "lucide-react";
 
 export function Users() {
   const [usersList, setUsersList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [canResetPassword, setCanResetPassword] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [roleFilter, setRoleFilter] = useState("All");
 
   // Add User Modal State
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
   const [role, setRole] = useState("Employee");
   const [password, setPassword] = useState("");
   const [addLoading, setAddLoading] = useState(false);
@@ -36,7 +40,11 @@ export function Users() {
     setError(null);
     try {
       const res = await api.getUsers();
-      setUsersList(res?.items || []);
+      if (!Array.isArray(res?.items)) {
+        throw new Error("The server returned an invalid user list.");
+      }
+      setUsersList(res.items);
+      setCanResetPassword(res?.capabilities?.adminPasswordReset === true);
     } catch (err) {
       setError(err.message || "Failed to load users list.");
     } finally {
@@ -48,6 +56,16 @@ export function Users() {
     fetchUsers();
   }, []);
 
+  const filteredUsers = usersList.filter((user) => {
+    const query = searchTerm.trim().toLowerCase();
+    const matchesSearch =
+      !query ||
+      [user.name, user.username, user.email, user.user_id]
+        .some((value) => String(value ?? "").toLowerCase().includes(query));
+    const matchesRole = roleFilter === "All" || user.role === roleFilter;
+    return matchesSearch && matchesRole;
+  });
+
   const handleCreateUser = async (e) => {
     e.preventDefault();
     if (!name.trim() || !username.trim() || !password.trim()) {
@@ -57,14 +75,15 @@ export function Users() {
 
     setAddLoading(true);
     try {
-      const newUser = await api.createUser(name, username, role, password);
+      const newUser = await api.createUser(name, username, role, password, email);
       addToast(`User '${newUser.username}' created successfully!`, "success");
       setIsAddOpen(false);
       setName("");
       setUsername("");
+      setEmail("");
       setRole("Employee");
       setPassword("");
-      fetchUsers();
+      await fetchUsers();
     } catch (err) {
       if (err.code === "DUPLICATE_USERNAME") {
         addToast(`Username '${username}' is already taken.`, "error");
@@ -80,8 +99,8 @@ export function Users() {
     const targetStatus = userObj.status === "DISABLED" ? "ACTIVE" : "DISABLED";
     try {
       await api.updateUserStatus(userObj.user_id, targetStatus);
-      addToast(`User status updated to ${targetStatus}`, "info");
-      fetchUsers();
+      addToast(`User status updated to ${targetStatus}.`, "success");
+      await fetchUsers();
     } catch (err) {
       addToast(err.message || "Failed to update user status.", "error");
     }
@@ -131,66 +150,108 @@ export function Users() {
         ) : usersList.length === 0 ? (
           <StateMessage title="No Users Found" message="No user accounts configured." />
         ) : (
-          <div className="table-container">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>User ID</th>
-                  <th>Full Name</th>
-                  <th>Username</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th>Created At</th>
-                  <th style={{ textAlign: "right" }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {usersList.map((u) => (
-                  <tr key={u.user_id}>
-                    <td style={{ fontFamily: "monospace", fontWeight: 700 }}>{u.user_id}</td>
-                    <td style={{ fontWeight: 600 }}>{u.name}</td>
-                    <td>{u.username}</td>
-                    <td>
-                      <Badge
-                        variant={
-                          u.role === "IT Admin" ? "danger" : u.role === "Auditor" ? "info" : "success"
-                        }
-                      >
-                        {u.role}
-                      </Badge>
-                    </td>
-                    <td>
-                      <Badge variant={u.status === "DISABLED" ? "danger" : "success"}>
-                        {u.status || "ACTIVE"}
-                      </Badge>
-                    </td>
-                    <td style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                      {u.created_at ? new Date(u.created_at).toLocaleDateString() : "N/A"}
-                    </td>
-                    <td style={{ textAlign: "right" }}>
-                      <div style={{ display: "inline-flex", gap: 6 }}>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={u.status === "DISABLED" ? UserCheck : UserX}
-                          onClick={() => handleToggleStatus(u)}
-                        >
-                          {u.status === "DISABLED" ? "Enable" : "Disable"}
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={KeyRound}
-                          onClick={() => setResetTarget(u)}
-                        >
-                          Reset Pass
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div>
+            <div style={{ display: "flex", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
+              <input
+                type="search"
+                className="form-control"
+                aria-label="Search users"
+                placeholder="Search name, username, email, or ID"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                style={{ flex: "1 1 260px" }}
+              />
+              <select
+                className="form-control"
+                aria-label="Filter users by role"
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                style={{ flex: "0 1 180px" }}
+              >
+                <option value="All">All Roles</option>
+                <option value="Employee">Employee</option>
+                <option value="Auditor">Auditor</option>
+                <option value="IT Admin">IT Admin</option>
+              </select>
+            </div>
+            {!canResetPassword && (
+              <p style={{ color: "var(--text-secondary)", fontSize: 13, marginBottom: 16 }}>
+                Team C does not support profile or role editing, user deletion, or administrator password reset.
+                Enable/disable and user creation are available.
+              </p>
+            )}
+            {filteredUsers.length === 0 ? (
+              <StateMessage
+                title="No Matching Users"
+                message="No users match the current search and role filter."
+              />
+            ) : (
+              <div className="table-container">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>User ID</th>
+                      <th>Full Name</th>
+                      <th>Username</th>
+                      <th>Email</th>
+                      <th>Role</th>
+                      <th>Status</th>
+                      <th>Created At</th>
+                      <th style={{ textAlign: "right" }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredUsers.map((u) => (
+                      <tr key={u.user_id}>
+                        <td style={{ fontFamily: "monospace", fontWeight: 700 }}>{u.user_id}</td>
+                        <td style={{ fontWeight: 600 }}>{u.name || "—"}</td>
+                        <td>{u.username}</td>
+                        <td>{u.email || "—"}</td>
+                        <td>
+                          <Badge
+                            variant={
+                              u.role === "IT Admin" ? "danger" : u.role === "Auditor" ? "info" : "success"
+                            }
+                          >
+                            {u.role}
+                          </Badge>
+                        </td>
+                        <td>
+                          <Badge variant={u.status === "DISABLED" ? "danger" : "success"}>
+                            {u.status}
+                          </Badge>
+                        </td>
+                        <td style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                          {u.created_at ? new Date(u.created_at).toLocaleDateString() : "Not provided"}
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          <div style={{ display: "inline-flex", gap: 6 }}>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={u.status === "DISABLED" ? UserCheck : UserX}
+                              onClick={() => handleToggleStatus(u)}
+                            >
+                              {u.status === "DISABLED" ? "Enable" : "Disable"}
+                            </Button>
+                            {canResetPassword && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                icon={KeyRound}
+                                onClick={() => setResetTarget(u)}
+                              >
+                                Reset Pass
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </Card>
@@ -224,13 +285,24 @@ export function Users() {
           </div>
 
           <div className="form-group">
-            <label className="form-label">Username / Email</label>
+            <label className="form-label">Username</label>
             <input
               type="text"
               className="form-control"
               placeholder="e.g. employee2"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+            />
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">Email (optional)</label>
+            <input
+              type="email"
+              className="form-control"
+              placeholder="e.g. employee@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
             />
           </div>
 
