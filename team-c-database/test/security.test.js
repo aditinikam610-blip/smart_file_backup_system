@@ -148,8 +148,10 @@ const fakeDb = {
             else if (backupRows.has(id)) rows = [{ ...backupRows.get(id), state: mockBackupStates.get(id), team_a_job_state: backupRows.get(id).team_a_job_state, file_name: "restore.txt", created_at: new Date(), committed_at: null }];
         } else if (q.includes("from backup_jobs bj") && q.startsWith("select bj.backup_id")) {
             if (Number(params[0]) === 50) rows = [{ backup_id: 50, user_id: 1, file_id: 10, state: "COMPLETED" }];
+        } else if (q.startsWith("select rr.restore_id, rr.backup_id, rr.version_id, rr.user_id, rr.commit_status") && q.includes("rr.error_message")) {
+            rows = [{ restore_id: 70, backup_id: 50, version_id: 100, user_id: 1, commit_status: "FAILED", error_message: "TEAM_B_MANIFEST_NOT_READY" }];
         } else if (q.includes("from restore_requests rr")) {
-            if (Number(params[0]) === 70) rows = [{ restore_id: 70, backup_id: 50, version_id: 100, user_id: 1, commit_status: "PENDING", restored_object_key: null, correlation_id: "test", file_id: 10, backup_state: "COMPLETED", file_name: "restore.txt", source_path: "version-100", version_object_key: "version-100", checksum: require("node:crypto").createHash("sha256").update("restore bytes").digest("hex"), size_bytes: 13, version_state: "COMMITTED", duration_days: 30, age_days: 1 }];
+            if (Number(params[0]) === 70) rows = [{ restore_id: 70, backup_id: 50, version_id: 100, user_id: 1, commit_status: "PENDING", error_message: null, restored_object_key: null, correlation_id: "test", file_id: 10, backup_state: "COMPLETED", file_name: "restore.txt", source_path: "version-100", version_object_key: "version-100", checksum: require("node:crypto").createHash("sha256").update("restore bytes").digest("hex"), size_bytes: 13, version_state: "COMMITTED", duration_days: 30, age_days: 1 }];
         } else if (q.startsWith("select restored_object_key, commit_status")) {
             rows = [{ restored_object_key: "users/1/restores/70/restore.txt", commit_status: "COMPLETED" }];
         } else if (q.includes("from restore_requests where restore_id")) {
@@ -290,6 +292,13 @@ test("employee file, version, backup, and restore ownership is enforced", async 
     assert.equal(requestBackupOther.status, 403);
     const commitOther = await fetch(`${baseUrl}/internal/v1/restores/commit`, { method: "POST", headers: { ...headers(), "Content-Type": "application/json" }, body: JSON.stringify({ restore_id: 80 }) });
     assert.equal(commitOther.status, 403);
+});
+
+test("restore history includes the reason when a restore failed", async () => {
+    const response = await get("/api/v1/restores");
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.equal(payload.data[0].error_message, "TEAM_B_MANIFEST_NOT_READY");
 });
 
 test("auditor reads approved reporting and cannot write", async () => {

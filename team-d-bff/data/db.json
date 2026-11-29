@@ -2613,6 +2613,168 @@
   },
   "auditLog": [
     {
+      "timestamp": "2026-11-28T16:30:03.170Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "24",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:29:46.341Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "CN_Unit_1_Unit_2_Practice_Questions.pdf",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:24:47.669Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "23",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:24:35.301Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "Automata_ATL_plan_2026-27_sem1__1_.docx",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:22:13.090Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "BACKUP_STARTED",
+      "resource": "22",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:21:40.866Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "FILE_UPLOADED",
+      "resource": "3_Theory_Course_Plan_tempelate__1_.docx",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:11:37.103Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "21",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:11:21.482Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "mdm_4_unit_4.pptx",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:10:02.090Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "20",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:09:45.386Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "PLC_-_CHapter__2_notes.pdf",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:06:56.528Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "BACKUP_STARTED",
+      "resource": "19",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T16:06:28.686Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "FILE_UPLOADED",
+      "resource": "Industrial_Automation_MCMD303.pdf",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T15:43:22.006Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "BACKUP_STARTED",
+      "resource": "18",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T15:43:00.568Z",
+      "user": "user",
+      "role": "Employee",
+      "action": "FILE_UPLOADED",
+      "resource": "AI_chapter_4.pdf",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T15:39:40.367Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "BACKUP_STARTED",
+      "resource": "17",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T15:39:11.847Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "FILE_UPLOADED",
+      "resource": "CN_Unit_1_Unit_2_Practice_Questions.pdf",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T14:33:58.515Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "BACKUP_STARTED",
+      "resource": "16",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
+      "timestamp": "2026-11-28T14:33:28.572Z",
+      "user": "user",
+      "role": "IT Admin",
+      "action": "FILE_UPLOADED",
+      "resource": "mdm_4_unit_4.pptx",
+      "result": "SUCCESS",
+      "correlation_id": "corr_sys"
+    },
+    {
       "timestamp": "2026-11-28T11:21:42.586Z",
       "user": "user",
       "role": "Employee",

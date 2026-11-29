@@ -179,6 +179,43 @@ def get_dedup_result(
     return success_envelope(result, x_correlation_id)
 
 
+@router.get("/backup/{backup_id}")
+def get_backup_dedup_metrics(
+    backup_id: str,
+    x_correlation_id: str | None = Header(default=None),
+):
+    """Return metrics from the durable manifest when the caller lacks a result ID."""
+    try:
+        store = MinioStore.optional_from_env()
+        manifests = store.get_manifests(backup_id) if store is not None else []
+    except MinioConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    if not manifests:
+        raise HTTPException(status_code=404, detail="Deduplication manifest not found")
+
+    # A backup identifies one file/version in the Team C integration contract.
+    manifest = manifests[-1]
+    total_chunks = int(manifest.get("total_chunks", 0))
+    unique_chunks = len({
+        (str(chunk.get("bucket", "")), str(chunk.get("object_key", "")))
+        for chunk in manifest.get("chunks", [])
+    })
+    result = {
+        "backup_id": backup_id,
+        "dedup_result_id": manifest.get("dedup_result_id"),
+        "total_chunks": total_chunks,
+        "unique_chunks": unique_chunks,
+        "duplicate_chunks": max(0, total_chunks - unique_chunks),
+        "original_size": int(manifest.get("original_size", 0)),
+        "savings_ratio": (
+            max(0, total_chunks - unique_chunks) / total_chunks
+            if total_chunks else 0.0
+        ),
+        "source": "manifest",
+    }
+    return success_envelope(result, x_correlation_id)
+
+
 @router.get("/backup/{backup_id}/restore")
 def restore_backup_from_chunks(
     backup_id: str,

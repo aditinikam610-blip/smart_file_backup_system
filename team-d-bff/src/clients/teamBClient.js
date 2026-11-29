@@ -11,7 +11,9 @@ async function getDedupResult(backupIdOrObject, options = {}) {
   }
 
   let resultId = null;
+  let backupId = null;
   if (typeof backupIdOrObject === "object" && backupIdOrObject !== null) {
+    backupId = backupIdOrObject.backup_id;
     resultId =
       backupIdOrObject.dedup_result_id ||
       backupIdOrObject.team_b_dedup_result_id ||
@@ -22,12 +24,20 @@ async function getDedupResult(backupIdOrObject, options = {}) {
     }
   }
 
-  if (!resultId) {
-    return { available: false };
-  }
-
   const headers = {};
   if (options.correlationId) headers["X-Correlation-ID"] = options.correlationId;
+
+  if (!resultId && backupId !== undefined && backupId !== null) {
+    try {
+      return await request(
+        `${config.teamB.baseUrl}/api/v1/dedup/backup/${encodeURIComponent(backupId)}`,
+        { headers }
+      );
+    } catch {
+      return { available: false };
+    }
+  }
+  if (!resultId) return { available: false };
 
   try {
     return await request(`${config.teamB.baseUrl}/api/v1/dedup/${encodeURIComponent(resultId)}`, { headers });
