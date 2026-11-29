@@ -240,6 +240,11 @@ export function Restore() {
                         >
                           {r.state ?? r.status ?? "UNKNOWN"}
                         </Badge>
+                        {(r.state ?? r.status) === "FAILED" && r.error_message && (
+                          <div style={{ fontSize: 11, color: "var(--danger)", marginTop: 4 }}>
+                            {r.error_message}
+                          </div>
+                        )}
                       </td>
                       <td style={{ fontSize: 13, color: "var(--text-secondary)" }}>
                         {r.requested_at || r.created_at

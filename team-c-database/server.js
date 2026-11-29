@@ -33,6 +33,7 @@ const TEAM_B_STORAGE_PROVIDER = process.env.TEAM_B_STORAGE_PROVIDER || (() => {
     }
 })();
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const TEAM_B_MANIFEST_STALE_MINUTES = 2;
 const s3Client = new S3Client({
     endpoint: process.env.MINIO_ENDPOINT,
     region: process.env.MINIO_REGION || "us-east-1",
@@ -564,9 +565,14 @@ async function createTeamBManifest({ backupId, fileId, versionId, objectKey, cor
     }
 
     // The stable backup ID is Team B's manifest identity. Only one Team C worker
-    // can claim a request; explicit retries can reclaim FAILED/SKIPPED states.
+    // can claim a request; retries can reclaim failed or stale manifest claims.
     const claimed = await queryAsync(
-        "UPDATE backup_jobs SET team_b_manifest_status='PENDING', team_b_manifest_started_at=CURRENT_TIMESTAMP, team_b_manifest_error=NULL WHERE backup_id=? AND state='COMPLETED' AND (team_b_manifest_status IN ('NOT_REQUESTED','FAILED','SKIPPED') OR (team_b_manifest_status='PENDING' AND (team_b_manifest_started_at IS NULL OR team_b_manifest_started_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 2 MINUTE))))",
+        `UPDATE backup_jobs
+         SET team_b_manifest_status='PENDING', team_b_manifest_started_at=CURRENT_TIMESTAMP, team_b_manifest_error=NULL
+         WHERE backup_id=? AND state='COMPLETED'
+         AND (team_b_manifest_status IN ('NOT_REQUESTED','FAILED','SKIPPED')
+              OR (team_b_manifest_status='PENDING' AND
+                  (team_b_manifest_started_at IS NULL OR team_b_manifest_started_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ${TEAM_B_MANIFEST_STALE_MINUTES} MINUTE))))`,
         [backupId]
     );
     if (!claimed.affectedRows) {
@@ -599,16 +605,22 @@ async function createTeamBManifest({ backupId, fileId, versionId, objectKey, cor
 
 async function ensureTeamBManifestForRestore(restore, correlationId) {
     if (!TEAM_B_BASE_URL) throw Object.assign(new Error("Team B chunk manifest service is not configured"), { code: "TEAM_B_NOT_CONFIGURED" });
-    let attemptedCompute = false;
-    for (let attempt = 0; attempt < 120; attempt++) {
+    for (let attempt = 0; attempt < 300; attempt++) {
         const rows = await queryAsync(
-            "SELECT team_b_manifest_status FROM backup_jobs WHERE backup_id=?",
+            `SELECT team_b_manifest_status,
+                    CASE WHEN team_b_manifest_started_at IS NULL
+                              OR team_b_manifest_started_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ${TEAM_B_MANIFEST_STALE_MINUTES} MINUTE)
+                         THEN 1 ELSE 0 END AS team_b_manifest_stale
+             FROM backup_jobs WHERE backup_id=?`,
             [restore.backup_id]
         );
-        const status = rows[0]?.team_b_manifest_status || "UNKNOWN";
+        const manifest = rows[0];
+        const status = manifest?.team_b_manifest_status || "UNKNOWN";
         if (status === "READY") return;
-        if (["FAILED", "SKIPPED", "NOT_REQUESTED"].includes(status) && !attemptedCompute) {
-            attemptedCompute = true;
+        const shouldCompute =
+            ["FAILED", "SKIPPED", "NOT_REQUESTED"].includes(status) ||
+            (status === "PENDING" && Number(manifest.team_b_manifest_stale) === 1);
+        if (shouldCompute) {
             const result = await createTeamBManifest({
                 backupId: restore.backup_id,
                 fileId: restore.file_id,
@@ -624,7 +636,7 @@ async function ensureTeamBManifestForRestore(restore, correlationId) {
         if (status === "UNKNOWN") break;
         await new Promise((resolve) => setTimeout(resolve, 500));
     }
-    throw Object.assign(new Error("Team B chunk manifest is not ready for this backup"), { code: "TEAM_B_MANIFEST_NOT_READY" });
+    throw Object.assign(new Error("Team B chunk manifest did not become ready within 150 seconds"), { code: "TEAM_B_MANIFEST_NOT_READY" });
 }
 
 async function runBackupWorker(backupId, userId, fileId, versionId, correlationId, idempotencyKey) {
@@ -1975,7 +1987,7 @@ app.get("/api/v1/restores", async (req, res) => {
     try {
         const rows = await queryAsync(
             `SELECT rr.restore_id, rr.backup_id, rr.version_id, rr.user_id, rr.commit_status,
-                    rr.requested_at, rr.completed_at
+                    rr.error_message, rr.requested_at, rr.completed_at
              FROM restore_requests rr
              ${where.length ? "WHERE " + where.join(" AND ") : ""}
              ORDER BY rr.restore_id DESC LIMIT ? OFFSET ?`,
@@ -2764,6 +2776,7 @@ app.get("/restore/:id", (req, res) => {
             rr.user_id,
             u.name AS requested_by,
             rr.commit_status,
+            rr.error_message,
             rr.correlation_id,
             rr.requested_at,
             rr.completed_at
